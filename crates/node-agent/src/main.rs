@@ -68,6 +68,13 @@ fn build_profiler() -> std::sync::Arc<profiler::ModelProfiler> {
     std::sync::Arc::new(profiler::ModelProfiler::new(node_pflops, DEFAULT_EXEC_SECS))
 }
 
+/// X21: `CITRATE_ORACLE_STALENESS_SECONDS` (default 900 s); 0 or a non-number stops the agent.
+fn oracle_staleness_bound() -> Result<u64, String> {
+    chainio::oracle_freshness::staleness_bound_from_env(
+        std::env::var("CITRATE_ORACLE_STALENESS_SECONDS").ok().as_deref(),
+    )
+}
+
 /// Derive seconds-per-block from chain timestamps, falling back to the default
 /// when it can't be sampled (idle devnet / too few blocks).
 async fn derive_secs_per_block(client: &chainio::rpc::RpcClient) -> u64 {
@@ -167,7 +174,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Oracle price + staleness for cost-plus pricing.
     let salt_per_pflop_hour =
         chainio::marketplace::live::salt_per_pflop_hour(&client, oracle_addr).await?;
-    let stale = chainio::marketplace::live::is_price_stale(&client, oracle_addr).await?;
+    // X21: per-track, time-bounded freshness (fail closed). When it fails, the price read above
+    // is not used: the oracle is marked stale and the bidder skips.
+    let bound = oracle_staleness_bound()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let freshness =
+        chainio::oracle_freshness::live::price_freshness(&client, oracle_addr, now, bound).await;
+    if let Err(why) = &freshness {
+        println!("oracle: price not used: {why}");
+    }
+    let stale = freshness.is_err();
     let oracle = ComputePricingOracle {
         salt_per_pflop_hour_wei: salt_per_pflop_hour,
         stale,
@@ -325,6 +344,7 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
                 job_id,
                 profiler: profiler.clone(),
                 secs_per_block,
+                oracle_staleness_secs: oracle_staleness_bound()?,
             };
             // Liveness + bids go through the signing relay like every other
             // write (ADR-agent-signing): heartbeat() re-arms each beat;

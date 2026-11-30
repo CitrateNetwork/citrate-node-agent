@@ -31,6 +31,16 @@ pub struct LiveMarketView {
     pub profiler: std::sync::Arc<crate::profiler::ModelProfiler>,
     /// Chain-derived seconds-per-block for the deadline conversion (TD-10).
     pub secs_per_block: u64,
+    /// X21: the oldest an oracle track's update may be, seconds
+    /// (`CITRATE_ORACLE_STALENESS_SECONDS`, default 900; 0 is refused at boot).
+    pub oracle_staleness_secs: u64,
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl MarketView for LiveMarketView {
@@ -47,9 +57,21 @@ impl MarketView for LiveMarketView {
             chainio::marketplace::live::salt_per_pflop_hour(&self.client, self.oracle)
                 .await
                 .map_err(|e| format!("saltPerPflopHour: {e}"))?;
-        let stale = chainio::marketplace::live::is_price_stale(&self.client, self.oracle)
-            .await
-            .map_err(|e| format!("isPriceStale: {e}"))?;
+        // X21: per-track, time-bounded freshness; anything unreadable is stale (fail closed).
+        let stale = match chainio::oracle_freshness::live::price_freshness(
+            &self.client,
+            self.oracle,
+            now_secs(),
+            self.oracle_staleness_secs,
+        )
+        .await
+        {
+            Ok(()) => false,
+            Err(why) => {
+                eprintln!("node-agent: oracle price not used: {why}");
+                true
+            }
+        };
         let oracle = ComputePricingOracle {
             salt_per_pflop_hour_wei: salt_per_pflop_hour,
             stale,

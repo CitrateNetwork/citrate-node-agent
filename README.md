@@ -127,6 +127,7 @@ See the full multi-repo bring-up: https://docs.citrate.ai/local-stack
   - `CITRATE_LLAMA_URL`, `CITRATE_IPFS_GATEWAY` — inference + model-weight backends
   - `CITRATE_PROVIDER_ADDRESS` — this node's on-chain provider address (capacity caps)
   - `CITRATE_NODE_PFLOPS_1E18` — declared node throughput (default 6.0 pflops ×1e18)
+  - `CITRATE_ORACLE_STALENESS_SECONDS` — the oldest a `ComputePricingOracle` price track (compute or SALT) may be before the bidder refuses to price a bid off it (default 900; 0 or a non-number stops the agent)
   - `CITRATE_NODE_AGENT_ADDR` — supervision bind (default `127.0.0.1:19600`, loopback only)
   - `CITRATE_NODE_AGENT_DAEMON=1` — run in daemon mode without the `--daemon` flag
 
