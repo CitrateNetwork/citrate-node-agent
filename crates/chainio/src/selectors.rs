@@ -69,6 +69,9 @@ selector_fn!(complete_job, "completeJob(uint256)");
 // --- ComputePricingOracle (read) ---
 selector_fn!(salt_per_pflop_hour, "saltPerPflopHour()");
 selector_fn!(is_price_stale, "isPriceStale()");
+// X21: per-track update blocks, for the time-bounded freshness check (oracle_freshness).
+selector_fn!(last_compute_update_block, "lastComputeUpdateBlock()");
+selector_fn!(last_salt_update_block, "lastSaltUpdateBlock()");
 
 // --- HeartbeatMonitor (write) ---
 selector_fn!(heartbeat, "heartbeat()");

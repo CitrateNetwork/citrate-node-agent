@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 
 use chainio::abi::Address;
 use chainio::oracle_freshness::{
-    live::price_freshness, staleness_bound_from_env, track_verdict, DEFAULT_ORACLE_STALENESS_SECONDS,
+    live::price_freshness, staleness_bound_from_env, track_verdict,
+    DEFAULT_ORACLE_STALENESS_SECONDS,
 };
 use chainio::rpc::RpcClient;
 use serde_json::{json, Value};
@@ -54,11 +55,15 @@ fn word(n: u64) -> String {
 fn answer(chain: &Chain, req: &Value) -> Value {
     let id = req["id"].clone();
     let method = req["method"].as_str().unwrap_or("");
-    let err = |m: &str| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": m}});
+    let err =
+        |m: &str| json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": m}});
     let ok = |r: Value| json!({"jsonrpc": "2.0", "id": id, "result": r});
     match method {
         "eth_call" => {
-            let data = req["params"][0]["data"].as_str().unwrap_or("").to_ascii_lowercase();
+            let data = req["params"][0]["data"]
+                .as_str()
+                .unwrap_or("")
+                .to_ascii_lowercase();
             let pick = if data.starts_with(&selector("lastComputeUpdateBlock()")) {
                 chain.compute_block
             } else if data.starts_with(&selector("lastSaltUpdateBlock()")) {
@@ -72,9 +77,18 @@ fn answer(chain: &Chain, req: &Value) -> Value {
             }
         }
         "eth_getBlockByNumber" => {
-            let n = u64::from_str_radix(req["params"][0].as_str().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0);
+            let n = u64::from_str_radix(
+                req["params"][0]
+                    .as_str()
+                    .unwrap_or("0x0")
+                    .trim_start_matches("0x"),
+                16,
+            )
+            .unwrap_or(0);
             match chain.timestamps.iter().find(|(b, _)| *b == n) {
-                Some((_, ts)) => ok(json!({"number": format!("0x{n:x}"), "timestamp": format!("0x{ts:x}")})),
+                Some((_, ts)) => {
+                    ok(json!({"number": format!("0x{n:x}"), "timestamp": format!("0x{ts:x}")}))
+                }
                 None => ok(json!({"number": format!("0x{n:x}")})),
             }
         }
@@ -104,7 +118,11 @@ fn serve(chain: Chain) -> (String, Arc<Mutex<Vec<String>>>) {
                 if let Some(h) = text.find("\r\n\r\n") {
                     let len = text[..h]
                         .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
                         .unwrap_or(0);
                     if buf.len() >= h + 4 + len {
                         break Some(buf[h + 4..h + 4 + len].to_vec());
@@ -113,7 +131,9 @@ fn serve(chain: Chain) -> (String, Arc<Mutex<Vec<String>>>) {
             };
             let Some(body) = body else { continue };
             let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            log.lock().unwrap().push(req["method"].as_str().unwrap_or("").to_string());
+            log.lock()
+                .unwrap()
+                .push(req["method"].as_str().unwrap_or("").to_string());
             let out = serde_json::to_vec(&answer(&chain, &req)).unwrap();
             let head = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", out.len());
             let _ = s.write_all(head.as_bytes());
@@ -134,7 +154,11 @@ async fn freshness(chain: Chain, bound: u64) -> Result<(), String> {
 }
 
 fn fresh_chain() -> Chain {
-    Chain { compute_block: Some(100), salt_block: Some(120), timestamps: vec![(100, NOW - 600), (120, NOW - 30)] }
+    Chain {
+        compute_block: Some(100),
+        salt_block: Some(120),
+        timestamps: vec![(100, NOW - 600), (120, NOW - 30)],
+    }
 }
 
 #[tokio::test]
@@ -147,7 +171,10 @@ async fn a_stale_compute_track_is_stale_even_when_salt_is_fresh() {
     let mut c = fresh_chain();
     c.timestamps = vec![(100, NOW - 901), (120, NOW - 1)];
     let e = freshness(c, 900).await.unwrap_err();
-    assert!(e.contains("compute price") && e.contains("901 s old"), "{e}");
+    assert!(
+        e.contains("compute price") && e.contains("901 s old"),
+        "{e}"
+    );
 }
 
 #[tokio::test]
@@ -196,9 +223,17 @@ fn the_bound_is_900_by_default_and_0_or_garbage_is_refused() {
 
 #[test]
 fn the_age_at_the_bound_is_fresh_and_one_past_is_stale() {
-    assert_eq!(track_verdict("compute price", 5, NOW - 900, NOW, 900), Ok(()));
+    assert_eq!(
+        track_verdict("compute price", 5, NOW - 900, NOW, 900),
+        Ok(())
+    );
     assert!(track_verdict("compute price", 5, NOW - 901, NOW, 900).is_err());
     // Ahead of this computer's clock by more than the bound: refused too.
-    assert_eq!(track_verdict("compute price", 5, NOW + 900, NOW, 900), Ok(()));
-    assert!(track_verdict("compute price", 5, NOW + 901, NOW, 900).unwrap_err().contains("in the future"));
+    assert_eq!(
+        track_verdict("compute price", 5, NOW + 900, NOW, 900),
+        Ok(())
+    );
+    assert!(track_verdict("compute price", 5, NOW + 901, NOW, 900)
+        .unwrap_err()
+        .contains("in the future"));
 }
