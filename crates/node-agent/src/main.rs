@@ -68,8 +68,6 @@ fn build_profiler() -> std::sync::Arc<profiler::ModelProfiler> {
     std::sync::Arc::new(profiler::ModelProfiler::new(node_pflops, DEFAULT_EXEC_SECS))
 }
 
-/// Derive seconds-per-block from chain timestamps, falling back to the default
-/// when it can't be sampled (idle devnet / too few blocks).
 /// X21: `CITRATE_ORACLE_STALENESS_SECONDS` (default 900 s); 0 or a non-number stops the agent.
 fn oracle_staleness_bound() -> Result<u64, String> {
     chainio::oracle_freshness::staleness_bound_from_env(
@@ -77,6 +75,8 @@ fn oracle_staleness_bound() -> Result<u64, String> {
     )
 }
 
+/// Derive seconds-per-block from chain timestamps, falling back to the default
+/// when it can't be sampled (idle devnet / too few blocks).
 async fn derive_secs_per_block(client: &chainio::rpc::RpcClient) -> u64 {
     match client.secs_per_block(SECS_PER_BLOCK_SAMPLE).await {
         Ok(Some(s)) => s,
@@ -174,7 +174,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Oracle price + staleness for cost-plus pricing.
     let salt_per_pflop_hour =
         chainio::marketplace::live::salt_per_pflop_hour(&client, oracle_addr).await?;
-    // X21: per-track, time-bounded freshness (fail closed); the bound is checked before any read.
+    // X21: per-track, time-bounded freshness (fail closed). When it fails, the price read above
+    // is not used: the oracle is marked stale and the bidder skips.
     let bound = oracle_staleness_bound()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
