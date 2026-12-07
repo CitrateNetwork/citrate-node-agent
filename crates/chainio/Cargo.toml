@@ -16,4 +16,12 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 reqwest.workspace = true
+# P-TLS (pq_tls.rs): the process-default provider every reqwest client takes (aws-lc-rs,
+# TLS 1.3 only, hybrid X25519MLKEM768 first). Without it reqwest falls back to ring (classical).
+rustls = { version = "0.23.46", default-features = false, features = ["std", "aws_lc_rs", "logging"] }
 tiny-keccak.workspace = true
+
+[dev-dependencies]
+# pq_tls tests: a TLS 1.2-only server (tls12) and a throwaway self-signed certificate (rcgen).
+rustls = { version = "0.23.46", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+rcgen = "0.13"

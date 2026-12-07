@@ -86,6 +86,8 @@ async fn derive_secs_per_block(client: &chainio::rpc::RpcClient) -> u64 {
 
 #[tokio::main]
 async fn main() {
+    // P-TLS: the post-quantum TLS provider, before any client exists (chainio::pq_tls).
+    chainio::pq_tls::install_or_exit("node-agent");
     if let Err(e) = run().await {
         eprintln!("node-agent: error: {e}");
         std::process::exit(1);
