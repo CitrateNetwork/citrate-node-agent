@@ -20,6 +20,7 @@ pub mod model_registry;
 pub mod oracle_freshness;
 pub mod outbound;
 pub mod pinning;
+pub mod pq_tls;
 pub mod rpc;
 pub mod selectors;
 pub mod verifier;
