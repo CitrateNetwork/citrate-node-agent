@@ -27,3 +27,15 @@ tiny-keccak = { version = "2", features = ["keccak"] }
 # SECREM-01 SVC-2 (pre-audit 2026-06-09): local sha-256 recomputation of fetched
 # model weights — integrity must come from local recomputation, never the transport.
 sha2 = { version = "0.10", default-features = false }
+
+# The shipped binary (citrate-core pins `cargo build --release --locked -p node-agent` per target and
+# gates its size in release/budgets.json). P-TLS (#17) links aws-lc-rs for hybrid X25519MLKEM768,
+# about 1.8 MiB of code; without LTO and stripping the macOS binary reached 7,581,696 bytes against
+# Core's 7.0 MB budget. Measured on Linux x86_64 at 5f08a58a (rustc 1.99.1): default 9,806,360 bytes,
+# strip only 7,768,568, fat LTO + 1 CGU 7,192,664, all three 6,298,504 (0.5.9's 1d8cb8e4 was
+# 6,739,736). Panic stays unwind (tokio task isolation) and opt-level stays 3.
+# tests/release_profile.rs (crates/node-agent) fails if a setting leaves.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
