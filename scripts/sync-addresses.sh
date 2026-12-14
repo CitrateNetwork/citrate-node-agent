@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sync the canonical Citrate contract-address table from citrate-chain
 # into this repo's committed vendored copy at
-# `gateway/src/generated/addresses.json`.
+# `crates/chainio/src/generated/addresses.json`.
 #
 # Source-of-truth lives at:
 #   citrate-chain/contracts/addresses/40204.json
@@ -11,13 +11,17 @@
 #
 # Usage:
 #   bash scripts/sync-addresses.sh           — overwrite the vendored copy
-#   bash scripts/sync-addresses.sh --check   — CI gate (exit 1 on drift)
+#   bash scripts/sync-addresses.sh --check   — CI gate (exit 1 on drift: a changed
+#       address, a vendored name the canonical book no longer has, or another block-0 hash)
+#   CITRATE_CHAIN_DIR=/path/to/citrate-chain   — the checkout to read (default: ../citrate-chain)
 #
 # Requires: jq.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CANONICAL="$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain/contracts/addresses/40204.json"
+# The citrate-chain checkout: CITRATE_CHAIN_DIR, else the sibling directory.
+CHAIN_DIR="${CITRATE_CHAIN_DIR:-$(cd "${REPO_ROOT}/.." && pwd)/citrate-chain}"
+CANONICAL="${CHAIN_DIR}/contracts/addresses/40204.json"
 VENDORED="${REPO_ROOT}/crates/chainio/src/generated/addresses.json"
 
 CHECK_MODE=0
@@ -40,11 +44,21 @@ if [[ "$chain_id" != "40204" ]]; then
   err "canonical chainId is '$chain_id', expected 40204"
   exit 1
 fi
-for key in contracts aaStack; do
+# `aaStack` exists only in books of the earlier shape; a tok1b book lists every
+# contract in `contracts`. The block-0 hash is required in both.
+for key in contracts genesisHash; do
   if ! jq -e --arg k "$key" 'has($k)' "$CANONICAL" >/dev/null; then
     err "canonical missing required key: $key"; exit 1
   fi
 done
+if ! jq -e '.genesisHash | type == "string" and test("^0x[0-9a-fA-F]{64}$")' "$CANONICAL" >/dev/null; then
+  err "canonical genesisHash is not a 32-byte hex"; exit 1
+fi
+bad=$(jq -r '[(.contracts // {}), (.aaStack // {})] | add | to_entries[]
+  | select((.value | type) != "string" or (.value | test("^0x[0-9a-fA-F]{40}$") | not)) | .key' "$CANONICAL")
+if [[ -n "$bad" ]]; then
+  err "canonical has a malformed address for: $(echo "$bad" | tr '\n' ' ')"; exit 1
+fi
 
 # Normalize to stable JSON (sorted keys, 2-space indent, trailing newline).
 NORMALIZED=$(jq --sort-keys '.' "$CANONICAL")
@@ -66,6 +80,6 @@ fi
 mkdir -p "$(dirname "$VENDORED")"
 printf '%s\n' "$NORMALIZED" > "$VENDORED"
 contracts=$(jq -r '.contracts | length' "$VENDORED")
-aa=$(jq -r '.aaStack | length' "$VENDORED")
+aa=$(jq -r '(.aaStack // {}) | length' "$VENDORED")
 log "wrote $VENDORED"
-log "  contracts: $contracts, aaStack: $aa"
+log "  contracts: $contracts, aaStack: $aa, block 0: $(jq -r '.genesisHash' "$VENDORED"), kind: $(jq -r '.bookKind // "legacy"' "$VENDORED")"

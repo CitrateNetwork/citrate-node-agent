@@ -18,6 +18,14 @@ client and calldata builders), `config` (the `compute.json` reader), `bidder`
 together. It reads chain truth over JSON-RPC — it has no Rust dependency on the
 chain crates.
 
+**Network status.** The agent reads the address book vendored from citrate-chain
+(`crates/chainio/src/generated/addresses.json`, re-vendored with `bash scripts/sync-addresses.sh`).
+A network carries only the contracts its book lists. When the book does not list the compute
+seller-market contracts, the agent holds with a named reason ("the compute seller market is not on
+this network ..."): the supervision API stays up and reports it, and the agent makes no market
+read, bid, heartbeat or signature request. The book vendored today is the live chain-40204 book
+(`bookKind` `tok1b`), which does not list them.
+
 - Concept docs: https://docs.citrate.ai/compute · Selling: https://docs.citrate.ai/sell
 - Depends on a local [citrate-chain](https://github.com/CitrateNetwork/citrate-chain)
   RPC + the deployed compute-marketplace contracts.

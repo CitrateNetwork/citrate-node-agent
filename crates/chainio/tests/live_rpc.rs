@@ -35,13 +35,16 @@ async fn marketplace_address_has_deployed_code() {
     };
     let client = chainio::rpc::RpcClient::new(url)
         .expect("CITRATE_RPC_URL must be https:// or loopback http:// (FUA-NODE-AGENT-06)");
-    let marketplace =
-        abi::address_from_hex(chainio::compute_marketplace()).expect("canonical address parses");
+    // A network whose book does not list the marketplace has nothing to check here.
+    let Ok(marketplace_hex) = chainio::compute_marketplace() else {
+        eprintln!("skipping: ComputeMarketplace is not on this network");
+        return;
+    };
+    let marketplace = abi::address_from_hex(marketplace_hex).expect("canonical address parses");
     let code = client.eth_get_code(marketplace).await.expect("eth_getCode");
     assert!(
         !code.is_empty(),
-        "ComputeMarketplace {} has no deployed code on the connected chain",
-        chainio::compute_marketplace()
+        "ComputeMarketplace {marketplace_hex} has no deployed code on the connected chain"
     );
 }
 
@@ -87,8 +90,11 @@ async fn pricing_oracle_returns_a_price() {
     };
     let client = chainio::rpc::RpcClient::new(url)
         .expect("CITRATE_RPC_URL must be https:// or loopback http:// (FUA-NODE-AGENT-06)");
-    let oracle =
-        abi::address_from_hex(chainio::compute_pricing_oracle()).expect("canonical address parses");
+    let Ok(oracle_hex) = chainio::compute_pricing_oracle() else {
+        eprintln!("skipping: ComputePricingOracle is not on this network");
+        return;
+    };
+    let oracle = abi::address_from_hex(oracle_hex).expect("canonical address parses");
     // saltPerPflopHour() should decode as a uint256 without erroring.
     let price = chainio::marketplace::live::salt_per_pflop_hour(&client, oracle)
         .await

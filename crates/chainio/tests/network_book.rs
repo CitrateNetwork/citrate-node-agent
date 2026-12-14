@@ -15,7 +15,10 @@ fn book() -> serde_json::Value {
 fn vendored_book_names_the_live_network() {
     let b = book();
     assert_eq!(b["chainId"], 40204);
-    assert_eq!(b["genesisHash"], LIVE_GENESIS, "vendored book is for another block 0");
+    assert_eq!(
+        b["genesisHash"], LIVE_GENESIS,
+        "vendored book is for another block 0"
+    );
     assert_eq!(b["bookKind"], "tok1b");
 }
 
@@ -23,7 +26,9 @@ fn vendored_book_names_the_live_network() {
 fn contracts_the_live_network_has_resolve_from_the_book() {
     let b = book();
     for name in ["ModelRegistry", "InferenceRouter", "EntryPoint"] {
-        let want = b["contracts"][name].as_str().unwrap_or_else(|| panic!("{name} not in the book"));
+        let want = b["contracts"][name]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name} not in the book"));
         assert_eq!(chainio::address_for(name), Some(want), "{name}");
     }
 }
@@ -40,7 +45,11 @@ fn seller_market_contracts_are_absent_never_an_old_address() {
         "BulkComputeGateway",
         "WrappedSALT",
     ] {
-        assert_eq!(chainio::address_for(name), None, "{name} must be absent from the book");
+        assert_eq!(
+            chainio::address_for(name),
+            None,
+            "{name} must be absent from the book"
+        );
     }
 }
 
@@ -49,7 +58,9 @@ fn every_book_address_is_twenty_bytes() {
     let mut n = 0usize;
     for (name, addr) in chainio::all_addresses() {
         assert!(
-            addr.len() == 42 && addr.starts_with("0x") && addr[2..].bytes().all(|c| c.is_ascii_hexdigit()),
+            addr.len() == 42
+                && addr.starts_with("0x")
+                && addr[2..].bytes().all(|c| c.is_ascii_hexdigit()),
             "{name}: {addr}"
         );
         n += 1;

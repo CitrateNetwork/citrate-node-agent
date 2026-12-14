@@ -21,3 +21,6 @@ if [ ! -f "$TOOL" ]; then
   echo "[address-drift] citrate-chain not found at $CHAIN (set CITRATE_CHAIN_DIR)"; exit 2
 fi
 node "$TOOL" check "$VENDORED" --canonical "$CANON"
+# check.mjs walks canonical names only. The exact comparison also fails on a vendored name the
+# canonical book no longer has and on another block-0 hash.
+CITRATE_CHAIN_DIR="$CHAIN" bash "$HERE/scripts/sync-addresses.sh" --check
