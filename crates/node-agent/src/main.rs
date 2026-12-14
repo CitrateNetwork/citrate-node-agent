@@ -36,6 +36,7 @@ mod daemon;
 // directory, and the signing/broadcast *relay* — are the TD-27/TD-17 follow-ups.
 mod execution;
 mod live;
+mod market;
 mod nonce;
 mod profiler;
 mod relay;
@@ -150,12 +151,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // 3. Live chain reads (only if an RPC endpoint is configured).
     let rpc_url = std::env::var("CITRATE_RPC_URL").ok();
     let Some(rpc_url) = rpc_url else {
-        println!(
-            "CITRATE_RPC_URL not set — config self-check only (no live reads). \
-             Marketplace={} Oracle={}",
-            chainio::compute_marketplace(),
-            chainio::compute_pricing_oracle(),
-        );
+        println!("CITRATE_RPC_URL not set — config self-check only (no live reads).");
+        match market::resolve() {
+            Ok(m) => println!(
+                "Marketplace={} Oracle={}",
+                abi::hex_encode(&m.marketplace),
+                abi::hex_encode(&m.oracle)
+            ),
+            Err(why) => println!("seller market: {why}"),
+        }
         return Ok(());
     };
 
@@ -170,8 +174,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("connected to chain id {chain_id}");
 
-    let marketplace = abi::address_from_hex(chainio::compute_marketplace())?;
-    let oracle_addr = abi::address_from_hex(chainio::compute_pricing_oracle())?;
+    // A network without the seller-market contracts: stop here with the named reason. Nothing
+    // is read from, or computed against, an address this network does not have.
+    let seller_market = market::resolve()?;
+    let marketplace = seller_market.marketplace;
+    let oracle_addr = seller_market.oracle;
 
     // Oracle price + staleness for cost-plus pricing.
     let salt_per_pflop_hour =
@@ -317,6 +324,21 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
     //    rather than fabricating reads.
     let rpc_url = std::env::var("CITRATE_RPC_URL").ok();
     let provider_addr = std::env::var("CITRATE_PROVIDER_ADDRESS").ok();
+
+    // A network without the seller-market contracts (see `market`): hold with the named reason.
+    // The supervision surface stays up so the app can read why; no market read, bid, heartbeat
+    // or signature request is made.
+    let seller_market = match market::resolve() {
+        Ok(m) => m,
+        Err(why) => {
+            let why = why.to_string();
+            println!("node-agent daemon: HOLD: {why}");
+            hold_seller_loop(&state, &why).await;
+            server.await.ok();
+            return Ok(());
+        }
+    };
+
     match (rpc_url, provider_addr) {
         (Some(rpc_url), Some(provider_hex)) => {
             let client = chainio::rpc::RpcClient::new(rpc_url.clone())?; // FUA-NODE-AGENT-06: https or loopback only
@@ -328,8 +350,8 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
                 )
                 .into());
             }
-            let marketplace = abi::address_from_hex(chainio::compute_marketplace())?;
-            let model_registry = abi::address_from_hex(chainio::model_registry())?;
+            let marketplace = seller_market.marketplace;
+            let model_registry = seller_market.model_registry;
             let provider = abi::address_from_hex(&provider_hex)?;
 
             // TD-10: chain-derived block time + per-model profiler (shared between
@@ -341,7 +363,7 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
             let view = live::LiveMarketView {
                 client,
                 marketplace,
-                oracle: abi::address_from_hex(chainio::compute_pricing_oracle())?,
+                oracle: seller_market.oracle,
                 provider,
                 job_id,
                 profiler: profiler.clone(),
@@ -353,7 +375,7 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
             // bidOnJob is enqueued when the bidder decides to bid.
             let sender = relay::RelayHeartbeatSender::new(
                 state.clone(),
-                abi::address_from_hex(chainio::heartbeat_monitor())?,
+                seller_market.heartbeat_monitor,
                 chain_id,
             );
             let bid_placer = relay::RelayBidPlacer::new(state.clone(), marketplace, chain_id);
@@ -364,7 +386,7 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
 
             // Earnings polling runs whenever RPC + provider are configured (a
             // provider earns from past jobs even when not currently executing).
-            let accounting = abi::address_from_hex(chainio::contribution_accounting())?;
+            let accounting = seller_market.accounting;
             let claim_threshold_wei = std::env::var("CITRATE_CLAIM_THRESHOLD_WEI")
                 .ok()
                 .and_then(|s| s.parse().ok())
@@ -386,7 +408,7 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
 
             // SELL-S2 execution wiring: drive the configured job when the
             // execution backends are all configured; otherwise bid + earn only.
-            match build_job_executor(&rpc_url, marketplace, model_registry, provider, job_id, chain_id, signer, profiler.clone())? {
+            match build_job_executor(&rpc_url, marketplace, model_registry, seller_market.verifier, provider, job_id, chain_id, signer, profiler.clone())? {
                 Some(exec) => {
                     println!(
                         "node-agent daemon: live loop on chain {chain_id}, job #{job_id} — \
@@ -442,6 +464,12 @@ async fn run_daemon(config_path: &str, job_id: u128) -> Result<(), Box<dyn std::
     Ok(())
 }
 
+/// Put the daemon in the held posture: record `why` as the supervision error and nothing else.
+/// A held agent has no live loop, so it sends no heartbeat and queues no signature request.
+async fn hold_seller_loop(state: &supervision::SharedState, why: &str) {
+    state.write().await.set_last_error(Some(why.to_string()));
+}
+
 /// The concrete live SELL-S2 executor: live chain reads + watched-dir input +
 /// IPFS-gateway weights + resident llama-server inference + the unsigned signer.
 type LiveJobExecutor = execution::JobExecutor<
@@ -461,6 +489,7 @@ fn build_job_executor(
     rpc_url: &str,
     marketplace: chainio::abi::Address,
     model_registry: chainio::abi::Address,
+    verifier: chainio::abi::Address,
     me: chainio::abi::Address,
     job_id: u128,
     chain_id: u64,
@@ -520,7 +549,7 @@ fn build_job_executor(
             client: chainio::rpc::RpcClient::new(rpc_url.to_string())?,
             marketplace,
             model_registry,
-            verifier: chainio::abi::address_from_hex(chainio::compute_verifier())?,
+            verifier,
             weights_sha256, // SECREM-01 SVC-2
         },
         input: live::FileInputSource {

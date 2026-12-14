@@ -20,6 +20,8 @@ on:
   pull_request:
     paths:
       - 'crates/chainio/src/generated/addresses.json'
+      - 'scripts/sync-addresses.sh'
+      - 'scripts/check-address-drift.sh'
       - '.github/workflows/address-drift.yml'
 
 permissions:
@@ -56,3 +58,5 @@ jobs:
           node citrate-chain/packages/chain-config/bin/check.mjs \
             check "consumer/crates/chainio/src/generated/addresses.json" \
             --canonical citrate-chain/contracts/addresses/40204.json
+      - name: Vendored book equals canonical exactly (names, addresses, block-0 hash)
+        run: CITRATE_CHAIN_DIR="$PWD/citrate-chain" bash consumer/scripts/sync-addresses.sh --check
